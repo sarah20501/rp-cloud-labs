@@ -5,7 +5,13 @@ services:
     build: ./api
     container_name: tool-session-api
     ports:
-      - "3000:3000"
+      - "3002:3000"
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: rp_cloud_labs
+      DB_USER: rp_user
+      DB_PASSWORD: rp_password
     depends_on:
       db:
         condition: service_healthy
