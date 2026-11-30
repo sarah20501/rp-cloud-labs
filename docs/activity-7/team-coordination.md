@@ -58,11 +58,47 @@ The team follows these rules:
 5. At least one teammate reviews each pull request before merging.
 6. The project coordinator monitors pull-request progress and ensures that changes are integrated correctly.
 
-## 7. Expected Outcomes
+## 7. Coordination Risks and Prevention Methods
+
+The team identified the following risks that could affect collaboration and project implementation.
+
+### Risk 1: Conflicting Code Changes
+
+**Description:** Two or more students may modify the same files, causing code conflicts during integration.
+
+**Prevention Methods:**
+- Each student works on a separate feature branch.
+- Responsibilities are clearly assigned.
+- Members communicate before modifying shared files.
+- Pull requests are reviewed before merging.
+
+### Risk 2: Missing Dependencies During Integration
+
+**Description:** Some features depend on other components. For example, session creation requires database operations, Redis caching and Kafka event publishing.
+
+**Prevention Methods:**
+- Members agree on the required API and data formats.
+- Dependencies are discussed before implementation.
+- The coordinator monitors progress and coordinates integration.
+- The team tests the complete endpoint after integration.
+
+## 8. Coordination and Monitoring Plan
+
+The project coordinator uses GitHub Projects to monitor task progress and WhatsApp for team communication.
+
+The coordinator will:
+- Check the status of each student's task.
+- Follow up on delayed tasks and technical challenges.
+- Monitor submitted pull requests.
+- Ensure that each pull request receives at least one teammate review.
+- Coordinate the integration of completed features.
+
+## 9. Expected Outcomes
 
 - Clear responsibilities for all six group members.
 - Effective communication and collaboration.
 - Regular tracking of individual task progress.
 - Reduced code conflicts through separate feature branches.
+- Better coordination of database, Redis and Kafka dependencies.
 - Reviewed and controlled integration of changes.
 - Successful implementation of the `POST /sessions` endpoint.
