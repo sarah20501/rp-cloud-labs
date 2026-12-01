@@ -9,6 +9,10 @@ const pool = new Pool({
     password: process.env.DB_PASSWORD || "rp_password"
 });
 
+pool.on("connect", () => {
+    console.log("Connected to PostgreSQL");
+});
+
 pool.on("error", (error) => {
     console.error("Unexpected PostgreSQL error:", error);
 });
