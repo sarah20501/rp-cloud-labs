@@ -1,11 +1,15 @@
 
 services:
-
   api:
     build: ./api
-    container_name: tool-session-api
     ports:
-      - "3000:3000"
+      - "3002:3000"
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: rp_cloud_labs
+      DB_USER: rp_user
+      DB_PASSWORD: rp_password
     depends_on:
       db:
         condition: service_healthy
@@ -17,14 +21,13 @@ services:
       - rp-cloud-network
 
   db:
-    image: postgres:17-alpine
-    container_name: tool-session-db
+    image: postgres:17
+    ports:
+      - "5433:5432"
     environment:
       POSTGRES_DB: rp_cloud_labs
       POSTGRES_USER: rp_user
       POSTGRES_PASSWORD: rp_password
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -37,19 +40,17 @@ services:
 
   flyway:
     image: flyway/flyway:10
-    container_name: tool-session-flyway
     command: -url=jdbc:postgresql://db:5432/rp_cloud_labs -user=rp_user -password=rp_password migrate
-    volumes:
-      - ./database/migrations:/flyway/sql
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - ./database/migrations:/flyway/sql
     networks:
       - rp-cloud-network
 
   redis:
     image: redis:7-alpine
-    container_name: tool-session-redis
     ports:
       - "6379:6379"
     networks:
@@ -57,7 +58,6 @@ services:
 
   kafka:
     image: confluentinc/cp-kafka:7.7.1
-    container_name: tool-session-kafka
     ports:
       - "9092:9092"
     environment:
