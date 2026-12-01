@@ -1,9 +1,20 @@
 
 const express = require("express");
 const path = require("path");
-
 const pool = require("./config/database");
+
 const { redisClient, connectRedis } = require("./config/redis");
+
+const {
+    connectProducer,
+    publishSessionRequested
+} = require("./kafka");
+
+const {
+    createLicenseCapacityService,
+    CollegeNotFoundError,
+    LicenseCapacityExceededError
+} = require("./licenseCapacity");
 
 const app = express();
 
@@ -12,19 +23,44 @@ app.use(express.static(path.join(__dirname, "../public")));
 
 const CACHE_TTL = 30;
 
-// Generate a Redis key for college license capacity
+// Redis cache keys
 function getCapacityCacheKey(college) {
     return `license-capacity:${encodeURIComponent(
         college.trim().toLowerCase()
     )}`;
 }
 
-// Generate a Redis key for college active sessions
 function getActiveSessionsCacheKey(college) {
     return `active-sessions:${encodeURIComponent(
         college.trim().toLowerCase()
     )}`;
 }
+
+// Connect Figo's license-capacity service to Douce's Redis cache
+const licenseCapacityService = createLicenseCapacityService({
+    pool,
+
+    getCachedCount: async (collegeId) => {
+        const result = await pool.query(
+            "SELECT college_name FROM colleges WHERE id = $1",
+            [collegeId]
+        );
+
+        if (result.rows.length === 0) {
+            return null;
+        }
+
+        const cacheKey = getActiveSessionsCacheKey(
+            result.rows[0].college_name
+        );
+
+        const cachedCount = await redisClient.get(cacheKey);
+
+        return cachedCount === null
+            ? null
+            : Number(cachedCount);
+    }
+});
 
 // Home route
 app.get("/", (req, res) => {
@@ -33,7 +69,7 @@ app.get("/", (req, res) => {
     });
 });
 
-// Health check route
+// Health check
 app.get("/health", async (req, res) => {
     try {
         await pool.query("SELECT 1");
@@ -55,13 +91,12 @@ app.get("/health", async (req, res) => {
     }
 });
 
-// Get college license capacity using Redis caching
+// Get college license capacity
 app.get("/colleges/:collegeName/capacity", async (req, res) => {
     const collegeName = req.params.collegeName.trim();
     const cacheKey = getCapacityCacheKey(collegeName);
 
     try {
-        // Check Redis first
         try {
             const cachedData = await redisClient.get(cacheKey);
 
@@ -72,10 +107,9 @@ app.get("/colleges/:collegeName/capacity", async (req, res) => {
                 });
             }
         } catch (cacheError) {
-            console.error("Redis cache read failed:", cacheError.message);
+            console.error("Capacity cache read failed:", cacheError.message);
         }
 
-        // Retrieve fresh data from PostgreSQL
         const result = await pool.query(
             `SELECT
                 c.college_name,
@@ -101,14 +135,13 @@ app.get("/colleges/:collegeName/capacity", async (req, res) => {
 
         const responseData = {
             college: college.college_name,
-            licenseCapacity: college.license_capacity,
+            licenseCapacity: Number(college.license_capacity),
             usedLicenses: Number(college.used_licenses),
             availableLicenses:
-                college.license_capacity -
+                Number(college.license_capacity) -
                 Number(college.used_licenses)
         };
 
-        // Cache the result for 30 seconds
         try {
             await redisClient.setEx(
                 cacheKey,
@@ -116,7 +149,7 @@ app.get("/colleges/:collegeName/capacity", async (req, res) => {
                 JSON.stringify(responseData)
             );
         } catch (cacheError) {
-            console.error("Redis cache write failed:", cacheError.message);
+            console.error("Capacity cache write failed:", cacheError.message);
         }
 
         return res.status(200).json({
@@ -133,13 +166,12 @@ app.get("/colleges/:collegeName/capacity", async (req, res) => {
     }
 });
 
-// Get the current active-session count for a college
+// Get active-session count
 app.get("/colleges/:collegeName/active-sessions", async (req, res) => {
     const collegeName = req.params.collegeName.trim();
     const cacheKey = getActiveSessionsCacheKey(collegeName);
 
     try {
-        // First, check Redis for the active-session count
         const cachedCount = await redisClient.get(cacheKey);
 
         if (cachedCount !== null) {
@@ -150,7 +182,6 @@ app.get("/colleges/:collegeName/active-sessions", async (req, res) => {
             });
         }
 
-        // If not cached, retrieve the count from PostgreSQL
         const result = await pool.query(
             `SELECT COUNT(ts.id) AS active_sessions
              FROM colleges c
@@ -171,7 +202,6 @@ app.get("/colleges/:collegeName/active-sessions", async (req, res) => {
 
         const count = Number(result.rows[0].active_sessions);
 
-        // Store the active-session count in Redis for 30 seconds
         await redisClient.setEx(
             cacheKey,
             CACHE_TTL,
@@ -193,7 +223,7 @@ app.get("/colleges/:collegeName/active-sessions", async (req, res) => {
     }
 });
 
-// Create a tool session request
+// Create a tool-session request
 app.post("/sessions", async (req, res) => {
     const { studentId, college, tool } = req.body;
 
@@ -219,12 +249,13 @@ app.post("/sessions", async (req, res) => {
         await client.query("BEGIN");
         transactionStarted = true;
 
-        // Find student and lock the college row
+        // Find the student and lock the college row
         const studentResult = await client.query(
             `SELECT
                 s.id,
                 s.student_id,
                 s.full_name,
+                s.is_validated,
                 c.id AS college_id,
                 c.college_name,
                 c.license_capacity
@@ -247,54 +278,44 @@ app.post("/sessions", async (req, res) => {
 
         const student = studentResult.rows[0];
 
-        // Count PENDING and APPROVED sessions
-        const capacityResult = await client.query(
-            `SELECT COUNT(*) AS used_licenses
-             FROM tool_sessions ts
-             JOIN students s ON ts.student_id = s.id
-             WHERE s.college_id = $1
-             AND ts.status IN ('PENDING', 'APPROVED')`,
-            [student.college_id]
-        );
-
-        const usedLicenses = Number(
-            capacityResult.rows[0].used_licenses
-        );
-
-        // Check available license capacity
-        if (usedLicenses >= student.license_capacity) {
+        // Check student validation
+        if (student.is_validated !== true) {
             await client.query("ROLLBACK");
             transactionStarted = false;
 
-            return res.status(409).json({
-                message: "No available software licenses",
-                licenseCapacity: student.license_capacity,
-                usedLicenses
+            return res.status(403).json({
+                message: "Student account is not validated"
             });
         }
 
-        // Save the session request in PostgreSQL
+        // Check license capacity using Figo's service
+        const remainingLicenses =
+            await licenseCapacityService.assertCapacityAvailable(
+                student.college_id
+            );
+
+        const usedLicenses =
+            Number(student.license_capacity) - remainingLicenses;
+
+        // Save the session in PostgreSQL
         const sessionResult = await client.query(
             `INSERT INTO tool_sessions
                 (student_id, tool_name, status)
              VALUES ($1, $2, 'PENDING')
-             RETURNING id, tool_name, status, requested_at`,
+             RETURNING id, student_id, tool_name, status, requested_at`,
             [student.id, tool.trim()]
         );
 
-        // Commit the transaction
         await client.query("COMMIT");
         transactionStarted = false;
 
-        // Update Redis only after successful session creation
+        // Update Redis active-session count
         let redisUpdated = false;
 
         try {
             const activeSessionsKey =
                 getActiveSessionsCacheKey(student.college_name);
 
-            // Initialize the key with the previous database count
-            // if it does not exist, then increment atomically.
             const incrementScript = `
                 if redis.call("EXISTS", KEYS[1]) == 0 then
                     redis.call("SET", KEYS[1], ARGV[1])
@@ -306,22 +327,15 @@ app.post("/sessions", async (req, res) => {
                 return count
             `;
 
-            const newActiveCount = await redisClient.eval(
-                incrementScript,
-                {
-                    keys: [activeSessionsKey],
-                    arguments: [
-                        String(usedLicenses),
-                        String(CACHE_TTL)
-                    ]
-                }
-            );
+            await redisClient.eval(incrementScript, {
+                keys: [activeSessionsKey],
+                arguments: [
+                    String(usedLicenses),
+                    String(CACHE_TTL)
+                ]
+            });
 
             redisUpdated = true;
-
-            console.log(
-                `Redis active sessions for ${student.college_name}: ${newActiveCount}`
-            );
 
         } catch (cacheError) {
             console.error(
@@ -330,15 +344,33 @@ app.post("/sessions", async (req, res) => {
             );
         }
 
-        // Invalidate the capacity cache so it can be refreshed
+        // Invalidate the capacity cache
         try {
             await redisClient.del(
                 getCapacityCacheKey(student.college_name)
             );
         } catch (cacheError) {
             console.error(
-                "Redis capacity cache invalidation failed:",
+                "Capacity cache invalidation failed:",
                 cacheError.message
+            );
+        }
+
+        // Publish Kafka event after successful database insertion
+        let kafkaEventPublished = false;
+
+        try {
+            await publishSessionRequested({
+                studentId: student.student_id,
+                collegeId: student.college_id
+            });
+
+            kafkaEventPublished = true;
+
+        } catch (kafkaError) {
+            console.error(
+                "Kafka event publishing failed:",
+                kafkaError.message
             );
         }
 
@@ -348,11 +380,11 @@ app.post("/sessions", async (req, res) => {
             studentName: student.full_name,
             college: student.college_name,
             session: sessionResult.rows[0],
-            licenseCapacity: student.license_capacity,
+            licenseCapacity: Number(student.license_capacity),
             usedLicenses: usedLicenses + 1,
-            availableLicenses:
-                student.license_capacity - usedLicenses - 1,
-            redisActiveSessionCountUpdated: redisUpdated
+            availableLicenses: remainingLicenses - 1,
+            redisActiveSessionCountUpdated: redisUpdated,
+            kafkaEventPublished
         });
 
     } catch (error) {
@@ -360,11 +392,21 @@ app.post("/sessions", async (req, res) => {
             try {
                 await client.query("ROLLBACK");
             } catch (rollbackError) {
-                console.error(
-                    "Rollback error:",
-                    rollbackError.message
-                );
+                console.error("Rollback error:", rollbackError.message);
             }
+        }
+
+        if (error instanceof LicenseCapacityExceededError) {
+            return res.status(409).json({
+                message: "No available software licenses",
+                licenseCapacity: error.licenseCapacity
+            });
+        }
+
+        if (error instanceof CollegeNotFoundError) {
+            return res.status(404).json({
+                message: "College not found"
+            });
         }
 
         console.error("Session request error:", error);
@@ -380,7 +422,7 @@ app.post("/sessions", async (req, res) => {
     }
 });
 
-// Start server after connecting to PostgreSQL and Redis
+// Start the API
 const PORT = process.env.PORT || 3000;
 
 async function startServer() {
@@ -390,6 +432,15 @@ async function startServer() {
 
         await connectRedis();
         console.log("Redis connection established");
+
+        try {
+            await connectProducer();
+        } catch (kafkaError) {
+            console.error(
+                "Kafka is not available during startup:",
+                kafkaError.message
+            );
+        }
 
         app.listen(PORT, "0.0.0.0", () => {
             console.log(`API running on port ${PORT}`);
