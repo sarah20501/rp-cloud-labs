@@ -32,7 +32,7 @@ jobs:
 
       - name: Run Kafka automated tests
         working-directory: api
-        run: npm test
+        run: npm test && exit 1
 
       - name: Check JavaScript syntax
         run: node --check api/src/index.js
