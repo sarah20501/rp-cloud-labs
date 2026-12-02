@@ -1,0 +1,25 @@
+name: Self Hosted Runner Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  test-runner:
+    runs-on: self-hosted
+
+    steps:
+      - name: Check runner
+        run: |
+          echo "Hello Wilson!"
+          echo "Testing GitHub Self-Hosted Runner"
+          hostname
+          uname -a
+
+      - name: Check Docker
+        run: docker --version
+
+      - name: Check Kubernetes
+        run: kubectl version --client
