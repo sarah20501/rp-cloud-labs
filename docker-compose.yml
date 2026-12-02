@@ -5,11 +5,14 @@ services:
     ports:
       - "3002:3000"
     environment:
+      PORT: 3000
       DB_HOST: db
       DB_PORT: 5432
       DB_NAME: rp_cloud_labs
       DB_USER: rp_user
       DB_PASSWORD: rp_password
+      REDIS_URL: redis://redis:6379
+      KAFKA_BROKER: kafka:9092
     depends_on:
       db:
         condition: service_healthy
