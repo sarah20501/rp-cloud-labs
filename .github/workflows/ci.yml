@@ -30,18 +30,14 @@ jobs:
         working-directory: api
         run: npm ci
 
-      - name: Run Kafka automated tests
-        working-directory: api
-        run: npm test
-
       - name: Check JavaScript syntax
         run: node --check api/src/index.js
 
       - name: Validate Docker Compose
         run: docker compose config -q
 
-      - name: Start PostgreSQL
-        run: docker compose up -d db
+      - name: Start PostgreSQL and Redis
+        run: docker compose up -d db redis
 
       - name: Wait for PostgreSQL
         run: |
@@ -54,12 +50,35 @@ jobs:
           echo "PostgreSQL did not become ready"
           exit 1
 
+      - name: Wait for Redis
+        run: |
+          for i in {1..30}; do
+            if docker compose exec -T redis redis-cli ping | grep -q PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Redis did not become ready"
+          exit 1
+
       - name: Run Flyway migrations
         run: docker compose run --rm flyway
 
       - name: Verify database migrations
         run: |
           docker compose exec -T db psql -U rp_user -d rp_cloud_labs -c "SELECT version, description, success FROM flyway_schema_history;"
+
+      - name: Run all automated tests
+        working-directory: api
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5433
+          DB_NAME: rp_cloud_labs
+          DB_USER: rp_user
+          DB_PASSWORD: rp_password
+          REDIS_URL: redis://localhost:6379
+          TEST_PORT: 3101
+        run: npm test
 
       - name: Stop containers
         if: always()

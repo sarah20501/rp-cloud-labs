@@ -1,3 +1,4 @@
+
 // Integration tests: POST /sessions against a real (test) PostgreSQL database.
 // Owner: Usengimana Valens (Database Testing Engineer)
 //
@@ -7,10 +8,10 @@
 // Requirements: PostgreSQL with the Flyway migrations V1-V3 already applied
 // (in CI and locally: `docker compose up -d db` then `docker compose run --rm flyway`).
 //
-// Environment variables (defaults match docker-compose.yml):
+// Environment variables:
 //   DB_HOST=localhost DB_PORT=5432 DB_NAME=rp_cloud_labs DB_USER=rp_user DB_PASSWORD=rp_password
 //
-// Run:  cd api && node --test test/integration/sessions.db.test.js
+// Run: cd api && node --test test/integration/sessions.db.test.js
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -21,6 +22,7 @@ const { Pool } = require("pg");
 
 const PORT = process.env.TEST_PORT || "3101";
 const BASE = `http://127.0.0.1:${PORT}`;
+
 const DB_ENV = {
     DB_HOST: process.env.DB_HOST || "localhost",
     DB_PORT: process.env.DB_PORT || "5432",
@@ -40,9 +42,13 @@ async function waitForServer() {
         try {
             const res = await fetch(`${BASE}/health`);
             if (res.ok) return;
-        } catch (_) { /* not up yet */ }
+        } catch (_) {
+            // API is not ready yet.
+        }
+
         await new Promise((r) => setTimeout(r, 250));
     }
+
     throw new Error("API did not start in time");
 }
 
@@ -56,15 +62,22 @@ async function postSession(body) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
     });
-    return { status: res.status, body: await res.json() };
+
+    return {
+        status: res.status,
+        body: await res.json()
+    };
 }
 
 async function countSessions(studentCode) {
     const { rows } = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM tool_sessions ts
-         JOIN students s ON s.id = ts.student_id WHERE s.student_id = $1`,
+        `SELECT COUNT(*)::int AS n
+         FROM tool_sessions ts
+         JOIN students s ON s.id = ts.student_id
+         WHERE s.student_id = $1`,
         [studentCode]
     );
+
     return rows[0].n;
 }
 
@@ -76,19 +89,30 @@ test.before(async () => {
         user: DB_ENV.DB_USER,
         password: DB_ENV.DB_PASSWORD
     });
+
     await runSqlFile(CLEANUP_SQL);
     await runSqlFile(SEED_SQL);
 
+    // Start the real API with Kafka disabled for database integration tests.
     server = spawn(process.execPath, ["src/index.js"], {
         cwd: path.join(__dirname, "../.."),
-        env: { ...process.env, ...DB_ENV, PORT },
-        stdio: "ignore"
+        env: {
+            ...process.env,
+            ...DB_ENV,
+            PORT,
+            SKIP_KAFKA: "true"
+        },
+        stdio: "inherit"
     });
+
     await waitForServer();
 });
 
 test.after(async () => {
-    if (server) server.kill();
+    if (server) {
+        server.kill();
+    }
+
     if (pool) {
         await runSqlFile(CLEANUP_SQL);
         await pool.end();
@@ -99,7 +123,12 @@ test.after(async () => {
 
 test("DB-01: valid request returns 201 and inserts exactly one PENDING session row", async () => {
     const before = await countSessions("TEST-VALID-001");
-    const res = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-A", tool: "IDE" });
+
+    const res = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-A",
+        tool: "IDE"
+    });
 
     assert.equal(res.status, 201);
     assert.equal(res.body.session.tool_name, "IDE");
@@ -108,13 +137,20 @@ test("DB-01: valid request returns 201 and inserts exactly one PENDING session r
 });
 
 test("DB-02: the inserted row is linked to the correct student and has a timestamp", async () => {
-    const res = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-A", tool: "ArchiCAD" });
+    const res = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-A",
+        tool: "ArchiCAD"
+    });
+
     const { rows } = await pool.query(
         `SELECT ts.tool_name, ts.requested_at, s.student_id
-         FROM tool_sessions ts JOIN students s ON s.id = ts.student_id
+         FROM tool_sessions ts
+         JOIN students s ON s.id = ts.student_id
          WHERE ts.id = $1`,
         [res.body.session.id]
     );
+
     assert.equal(rows.length, 1);
     assert.equal(rows[0].student_id, "TEST-VALID-001");
     assert.equal(rows[0].tool_name, "ArchiCAD");
@@ -122,8 +158,18 @@ test("DB-02: the inserted row is linked to the correct student and has a timesta
 });
 
 test("DB-03: two requests create two separate rows with different IDs", async () => {
-    const a = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-A", tool: "IDE" });
-    const b = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-A", tool: "IDE" });
+    const a = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-A",
+        tool: "IDE"
+    });
+
+    const b = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-A",
+        tool: "IDE"
+    });
+
     assert.notEqual(a.body.session.id, b.body.session.id);
 });
 
@@ -131,29 +177,57 @@ test("DB-03: two requests create two separate rows with different IDs", async ()
 
 test("DB-04: missing field returns 400 and inserts nothing", async () => {
     const before = await countSessions("TEST-VALID-001");
-    const res = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-A" });
+
+    const res = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-A"
+    });
+
     assert.equal(res.status, 400);
     assert.equal(await countSessions("TEST-VALID-001"), before);
 });
 
 test("DB-05: unknown student returns 404 and inserts nothing", async () => {
-    const { rows: b } = await pool.query("SELECT COUNT(*)::int AS n FROM tool_sessions");
-    const res = await postSession({ studentId: "TEST-DOES-NOT-EXIST", college: "TEST-COLLEGE-A", tool: "IDE" });
-    const { rows: a } = await pool.query("SELECT COUNT(*)::int AS n FROM tool_sessions");
+    const { rows: b } = await pool.query(
+        "SELECT COUNT(*)::int AS n FROM tool_sessions"
+    );
+
+    const res = await postSession({
+        studentId: "TEST-DOES-NOT-EXIST",
+        college: "TEST-COLLEGE-A",
+        tool: "IDE"
+    });
+
+    const { rows: a } = await pool.query(
+        "SELECT COUNT(*)::int AS n FROM tool_sessions"
+    );
+
     assert.equal(res.status, 404);
     assert.equal(a[0].n, b[0].n);
 });
 
 test("DB-06: student in a different college returns 404 and inserts nothing", async () => {
     const before = await countSessions("TEST-VALID-001");
-    const res = await postSession({ studentId: "TEST-VALID-001", college: "TEST-COLLEGE-B", tool: "IDE" });
+
+    const res = await postSession({
+        studentId: "TEST-VALID-001",
+        college: "TEST-COLLEGE-B",
+        tool: "IDE"
+    });
+
     assert.equal(res.status, 404);
     assert.equal(await countSessions("TEST-VALID-001"), before);
 });
 
 test("DB-07: unvalidated student returns 403 and inserts nothing", async () => {
     const before = await countSessions("TEST-UNVALID-001");
-    const res = await postSession({ studentId: "TEST-UNVALID-001", college: "TEST-COLLEGE-A", tool: "IDE" });
+
+    const res = await postSession({
+        studentId: "TEST-UNVALID-001",
+        college: "TEST-COLLEGE-A",
+        tool: "IDE"
+    });
+
     assert.equal(res.status, 403);
     assert.equal(await countSessions("TEST-UNVALID-001"), before);
 });
@@ -162,30 +236,48 @@ test("DB-07: unvalidated student returns 403 and inserts nothing", async () => {
 
 test("DB-08: database rejects a session for a student that does not exist (foreign key)", async () => {
     await assert.rejects(
-        () => pool.query("INSERT INTO tool_sessions (student_id, tool_name) VALUES (999999999, 'IDE')"),
+        () => pool.query(
+            "INSERT INTO tool_sessions (student_id, tool_name) VALUES (999999999, 'IDE')"
+        ),
         /foreign key|violates/i
     );
 });
 
 test("DB-09: database rejects an invalid session status (check constraint)", async () => {
-    const { rows } = await pool.query("SELECT id FROM students WHERE student_id = 'TEST-VALID-001'");
+    const { rows } = await pool.query(
+        "SELECT id FROM students WHERE student_id = 'TEST-VALID-001'"
+    );
+
     await assert.rejects(
-        () => pool.query("INSERT INTO tool_sessions (student_id, tool_name, status) VALUES ($1, 'IDE', 'BROKEN')", [rows[0].id]),
+        () => pool.query(
+            "INSERT INTO tool_sessions (student_id, tool_name, status) VALUES ($1, 'IDE', 'BROKEN')",
+            [rows[0].id]
+        ),
         /check constraint|violates/i
     );
 });
 
 test("DB-10: database rejects a duplicate student ID (unique constraint)", async () => {
-    const { rows } = await pool.query("SELECT college_id FROM students WHERE student_id = 'TEST-VALID-001'");
+    const { rows } = await pool.query(
+        "SELECT college_id FROM students WHERE student_id = 'TEST-VALID-001'"
+    );
+
     await assert.rejects(
-        () => pool.query("INSERT INTO students (student_id, full_name, college_id) VALUES ('TEST-VALID-001', 'Duplicate', $1)", [rows[0].college_id]),
+        () => pool.query(
+            "INSERT INTO students (student_id, full_name, college_id) VALUES ('TEST-VALID-001', 'Duplicate', $1)",
+            [rows[0].college_id]
+        ),
         /unique|duplicate/i
     );
 });
 
 test("DB-11: no student is left without a valid college (referential integrity)", async () => {
     const { rows } = await pool.query(
-        "SELECT COUNT(*)::int AS n FROM students s LEFT JOIN colleges c ON c.id = s.college_id WHERE c.id IS NULL"
+        `SELECT COUNT(*)::int AS n
+         FROM students s
+         LEFT JOIN colleges c ON c.id = s.college_id
+         WHERE c.id IS NULL`
     );
+
     assert.equal(rows[0].n, 0);
 });
