@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tool-session-service
+  namespace: rp-cloud-labs
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: tool-session-service
+  template:
+    metadata:
+      labels:
+        app: tool-session-service
+    spec:
+      containers:
+        - name: tool-session-service
+          image: rp-cloud-labs-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: tool-session-config
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DB_PASSWORD
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tool-session-service
+  namespace: rp-cloud-labs
+spec:
+  selector:
+    app: tool-session-service
+  ports:
+    - port: 3000
+      targetPort: 3000
+  type: ClusterIP

@@ -1,0 +1,33 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flyway-migrate
+  namespace: rp-cloud-labs
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: flyway
+          image: flyway/flyway:10
+          imagePullPolicy: IfNotPresent
+          command: ["flyway"]
+          args:
+            - "-url=jdbc:postgresql://postgres:5432/rp_cloud_labs"
+            - "-user=rp_user"
+            - "-password=$(DB_PASSWORD)"
+            - "migrate"
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DB_PASSWORD
+          volumeMounts:
+            - name: migrations
+              mountPath: /flyway/sql
+      volumes:
+        - name: migrations
+          configMap:
+            name: flyway-migrations
