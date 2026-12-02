@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - main
-
+      - feature/wilson-activity-9-cicd-pipeline
 jobs:
   test-runner:
     runs-on: self-hosted
