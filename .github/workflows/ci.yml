@@ -1,5 +1,5 @@
 
-name: RP Cloud Labs CI
+name: RP Cloud Labs CI/CD
 
 on:
   push:
@@ -16,9 +16,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Get source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Set up Node.js
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -26,19 +28,33 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
 
+      # 3. Install dependencies
       - name: Install dependencies
         working-directory: api
         run: npm ci
 
+      # 4. Run automated tests
+      - name: Run automated tests
+        working-directory: api
+        run: npm test
+
+      # 5. Check JavaScript syntax
       - name: Check JavaScript syntax
         run: node --check api/src/index.js
 
+      # 6. Validate Docker Compose
       - name: Validate Docker Compose
         run: docker compose config -q
 
+      # 7. Build Docker image
+      - name: Build Docker image
+        run: docker build -t rp-cloud-labs-api:latest ./api
+
+      # 8. Start PostgreSQL
       - name: Start PostgreSQL
         run: docker compose up -d db
 
+      # 9. Wait for PostgreSQL
       - name: Wait for PostgreSQL
         run: |
           for i in {1..30}; do
@@ -50,13 +66,17 @@ jobs:
           echo "PostgreSQL did not become ready"
           exit 1
 
+      # 10. Run database migrations
       - name: Run Flyway migrations
         run: docker compose run --rm flyway
 
+      # 11. Verify database migrations
       - name: Verify database migrations
         run: |
           docker compose exec -T db psql -U rp_user -d rp_cloud_labs -c "SELECT version, description, success FROM flyway_schema_history;"
 
+      # 12. Stop containers
       - name: Stop containers
         if: always()
         run: docker compose down
+
