@@ -1,7 +1,7 @@
 # Activity 8: Redis Session Events and Performance Testing
 
-**Contributor:** Agasaro Keza Douce  
-**Branch:** feature/Douce-activity-8-Redis-session-events  
+**Contributor:** Agasaro Keza Douce
+**Branch:** feature/Douce-activity-8-Redis-session-events
 **Project:** RP Cloud Labs Tool-Session Service
 
 ## 1. Objective

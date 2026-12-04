@@ -1,9 +1,10 @@
-﻿apiVersion: apps/v1
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: tool-session-service
+  namespace: rp-cloud-labs
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: tool-session-service
@@ -14,7 +15,7 @@ spec:
     spec:
       containers:
         - name: tool-session-service
-          image: tool-session-service:v1
+          image: rp-cloud-labs-api:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
@@ -44,6 +45,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: tool-session-service
+  namespace: rp-cloud-labs
 spec:
   selector:
     app: tool-session-service

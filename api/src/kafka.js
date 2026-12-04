@@ -53,4 +53,3 @@ module.exports = {
     ...createKafkaService(producer),
     createKafkaService
 };
-

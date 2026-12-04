@@ -1,7 +1,25 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: rp-cloud-labs
+spec:
+  clusterIP: None
+  selector:
+    app: kafka
+  ports:
+    - name: broker
+      port: 9092
+      targetPort: 9092
+    - name: controller
+      port: 9093
+      targetPort: 9093
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: kafka
+  namespace: rp-cloud-labs
 spec:
   serviceName: kafka
   replicas: 1
@@ -48,6 +66,9 @@ spec:
               value: "0"
             - name: CLUSTER_ID
               value: "MkU3OEVBNTcwNTJENDM2Qk"
+          volumeMounts:
+            - name: kafka-data
+              mountPath: /var/lib/kafka/data
           readinessProbe:
             tcpSocket:
               port: 9092
@@ -58,19 +79,12 @@ spec:
               port: 9092
             initialDelaySeconds: 40
             periodSeconds: 15
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: kafka
-spec:
-  selector:
-    app: kafka
-  ports:
-    - name: broker
-      port: 9092
-      targetPort: 9092
-    - name: controller
-      port: 9093
-      targetPort: 9093
-  type: ClusterIP
+  volumeClaimTemplates:
+    - metadata:
+        name: kafka-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
