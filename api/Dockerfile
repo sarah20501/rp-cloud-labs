@@ -1,11 +1,10 @@
-
 FROM node:22-alpine
 
 WORKDIR /app
 
-COPY package.json ./
+COPY package*.json ./
 
-RUN npm install --omit=dev
+RUN npm ci --omit=dev --prefer-offline
 
 COPY src ./src
 COPY public ./public

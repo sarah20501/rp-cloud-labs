@@ -1,5 +1,4 @@
-
-name: RP Cloud Labs CI
+name: RP Cloud Labs CI/CD
 
 on:
   push:
@@ -35,6 +34,9 @@ jobs:
 
       - name: Validate Docker Compose
         run: docker compose config -q
+
+      - name: Build Docker image
+        run: docker build -t rp-cloud-labs-api:latest ./api
 
       - name: Start PostgreSQL and Redis
         run: docker compose up -d db redis
