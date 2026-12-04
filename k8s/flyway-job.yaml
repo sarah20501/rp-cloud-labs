@@ -11,21 +11,19 @@ spec:
       containers:
         - name: flyway
           image: flyway/flyway:10
+          imagePullPolicy: IfNotPresent
           command: ["flyway"]
-          args: ["migrate"]
+          args:
+            - "-url=jdbc:postgresql://postgres:5432/rp_cloud_labs"
+            - "-user=rp_user"
+            - "-password=$(DB_PASSWORD)"
+            - "migrate"
           env:
-            - name: FLYWAY_URL
-              value: jdbc:postgresql://db:5432/rp_cloud_labs
-            - name: FLYWAY_USER
+            - name: DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: postgres-secret
-                  key: POSTGRES_USER
-            - name: FLYWAY_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: postgres-secret
-                  key: POSTGRES_PASSWORD
+                  key: DB_PASSWORD
           volumeMounts:
             - name: migrations
               mountPath: /flyway/sql

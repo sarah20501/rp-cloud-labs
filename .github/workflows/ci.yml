@@ -1,4 +1,3 @@
-
 name: RP Cloud Labs CI/CD
 
 on:
@@ -16,11 +15,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Get source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Set up Node.js
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -28,33 +25,22 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
 
-      # 3. Install dependencies
       - name: Install dependencies
         working-directory: api
         run: npm ci
 
-      # 4. Run automated tests
-      - name: Run automated tests
-        working-directory: api
-        run: npm test
-
-      # 5. Check JavaScript syntax
       - name: Check JavaScript syntax
         run: node --check api/src/index.js
 
-      # 6. Validate Docker Compose
       - name: Validate Docker Compose
         run: docker compose config -q
 
-      # 7. Build Docker image
       - name: Build Docker image
         run: docker build -t rp-cloud-labs-api:latest ./api
 
-      # 8. Start PostgreSQL
-      - name: Start PostgreSQL
-        run: docker compose up -d db
+      - name: Start PostgreSQL and Redis
+        run: docker compose up -d db redis
 
-      # 9. Wait for PostgreSQL
       - name: Wait for PostgreSQL
         run: |
           for i in {1..30}; do
@@ -66,17 +52,36 @@ jobs:
           echo "PostgreSQL did not become ready"
           exit 1
 
-      # 10. Run database migrations
+      - name: Wait for Redis
+        run: |
+          for i in {1..30}; do
+            if docker compose exec -T redis redis-cli ping | grep -q PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Redis did not become ready"
+          exit 1
+
       - name: Run Flyway migrations
         run: docker compose run --rm flyway
 
-      # 11. Verify database migrations
       - name: Verify database migrations
         run: |
           docker compose exec -T db psql -U rp_user -d rp_cloud_labs -c "SELECT version, description, success FROM flyway_schema_history;"
 
-      # 12. Stop containers
+      - name: Run all automated tests
+        working-directory: api
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5433
+          DB_NAME: rp_cloud_labs
+          DB_USER: rp_user
+          DB_PASSWORD: rp_password
+          REDIS_URL: redis://localhost:6379
+          TEST_PORT: 3101
+        run: npm test
+
       - name: Stop containers
         if: always()
         run: docker compose down
-
