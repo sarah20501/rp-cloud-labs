@@ -2,15 +2,13 @@
 // Author: Iyaremye Levis Figo (Backend Developer - License Capacity)
 //
 // Rule: a student can request a tool session only if their college still has
-// free licence seats, i.e.  activeSessions < colleges.license_capacity.
+// free licence seats, i.e. activeSessions < colleges.license_capacity.
 //
-// "Active" sessions are those that hold a seat: status PENDING or APPROVED
-// (REJECTED sessions do not use a licence).
+// Active sessions are those that hold a seat: PENDING or APPROVED.
+// REJECTED sessions do not use a licence.
 //
-// The active count is read from a cache (Redis, built by the Redis developer)
-// when available. On a cache miss, or if Redis is down, we fall back to the
-// database so the check never fails just because of the cache.
-
+// The active count is read from Redis when available. On a cache miss,
+// invalid cache value, or Redis failure, we fall back to PostgreSQL.
 class CollegeNotFoundError extends Error {
     constructor(collegeId) {
         super(`College ${collegeId} not found`);
@@ -21,7 +19,9 @@ class CollegeNotFoundError extends Error {
 
 class LicenseCapacityExceededError extends Error {
     constructor(collegeId, licenseCapacity) {
-        super(`College ${collegeId} has no remaining license capacity (limit ${licenseCapacity})`);
+        super(
+            `College ${collegeId} has no remaining license capacity (limit ${licenseCapacity})`
+        );
         this.name = "LicenseCapacityExceededError";
         this.collegeId = collegeId;
         this.licenseCapacity = licenseCapacity;
@@ -35,42 +35,57 @@ const COUNT_ACTIVE_SQL = `
     WHERE s.college_id = $1
       AND ts.status IN ('PENDING', 'APPROVED')`;
 
-/**
- * @param {object}   deps
- * @param {object}   deps.pool            pg Pool (the shared one from db.js)
- * @param {function} [deps.getCachedCount] async (collegeId) => number | null
- *                                         provided by the Redis code; null = cache miss
- */
 function createLicenseCapacityService({ pool, getCachedCount }) {
     async function readActiveCount(collegeId) {
         if (getCachedCount) {
             try {
                 const cached = await getCachedCount(collegeId);
-                if (cached !== null && cached !== undefined) return Number(cached);
+
+                if (cached !== null && cached !== undefined) {
+                    const cachedCount = Number(cached);
+
+                    if (
+                        String(cached).trim() !== "" &&
+                        Number.isSafeInteger(cachedCount) &&
+                        cachedCount >= 0
+                    ) {
+                        return cachedCount;
+                    }
+
+                    console.warn(
+                        "Invalid cached active count, falling back to database"
+                    );
+                }
             } catch (err) {
-                console.error("Cache read failed, falling back to database:", err.message);
+                console.error(
+                    "Cache read failed, falling back to database:",
+                    err.message
+                );
             }
         }
+
         const { rows } = await pool.query(COUNT_ACTIVE_SQL, [collegeId]);
         return rows[0].active;
     }
 
-    /**
-     * Throws CollegeNotFoundError or LicenseCapacityExceededError.
-     * @returns {Promise<number>} seats still free (> 0)
-     */
     async function assertCapacityAvailable(collegeId) {
         const { rows } = await pool.query(
             "SELECT license_capacity FROM colleges WHERE id = $1",
             [collegeId]
         );
-        if (rows.length === 0) throw new CollegeNotFoundError(collegeId);
+
+        if (rows.length === 0) {
+            throw new CollegeNotFoundError(collegeId);
+        }
 
         const limit = rows[0].license_capacity;
         const active = await readActiveCount(collegeId);
         const remaining = limit - active;
 
-        if (remaining <= 0) throw new LicenseCapacityExceededError(collegeId, limit);
+        if (remaining <= 0) {
+            throw new LicenseCapacityExceededError(collegeId, limit);
+        }
+
         return remaining;
     }
 
